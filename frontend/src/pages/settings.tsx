@@ -22,6 +22,7 @@ import { useTheme } from '@/features/settings/hooks/use-theme'
 import { useGoogleCalendarConnected, googleCalendarQueryKey } from '@/features/settings/hooks/use-google-calendar'
 import { connectGoogleCalendar } from '@/features/auth/services/auth-service'
 import { disconnectGoogleCalendar } from '@/features/settings/services/google-calendar-repository'
+import { syncAllTasksToGoogleCalendar } from '@/features/settings/services/google-calendar-sync'
 import { useCategories, categoriesQueryKey } from '@/features/categories/hooks/use-categories'
 import { tasksQueryKey } from '@/features/tasks/hooks/use-tasks'
 import { settingsRepository } from '@/features/settings/services/settings-repository'
@@ -42,6 +43,7 @@ export default function SettingsPage() {
 
   const [clearOpen, setClearOpen] = useState(false)
   const [importSummary, setImportSummary] = useState<ImportResult | null>(null)
+  const [syncingAll, setSyncingAll] = useState(false)
 
   const update = async (patch: Parameters<typeof settingsRepository.updateSettings>[0]) => {
     try {
@@ -98,6 +100,21 @@ export default function SettingsPage() {
       await connectGoogleCalendar()
     } catch {
       toast.error('Unable to connect Google Calendar. Please try again.')
+    }
+  }
+
+  const handleSyncAllCalendar = async () => {
+    setSyncingAll(true)
+    try {
+      const { total, failed } = await syncAllTasksToGoogleCalendar()
+      await queryClient.invalidateQueries({ queryKey: tasksQueryKey })
+      if (total === 0) toast.success('Everything is already synced to Google Calendar')
+      else if (failed === 0) toast.success(`Synced ${total} task(s) to Google Calendar`)
+      else toast.error(`Synced ${total - failed} of ${total} task(s); ${failed} failed. Please try again.`)
+    } catch {
+      toast.error('Unable to sync tasks. Please try again.')
+    } finally {
+      setSyncingAll(false)
     }
   }
 
@@ -258,9 +275,14 @@ export default function SettingsPage() {
               </span>
             </div>
             {calendarConnected ? (
-              <Button variant="outline" onClick={handleDisconnectCalendar}>
-                Disconnect
-              </Button>
+              <div className="flex gap-2">
+                <Button variant="outline" onClick={handleSyncAllCalendar} disabled={syncingAll}>
+                  {syncingAll ? 'Syncing…' : 'Sync all tasks'}
+                </Button>
+                <Button variant="outline" onClick={handleDisconnectCalendar}>
+                  Disconnect
+                </Button>
+              </div>
             ) : (
               <Button onClick={handleConnectCalendar}>Connect</Button>
             )}

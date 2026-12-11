@@ -132,7 +132,7 @@ function buildRecurrenceRule(recurrence: RecurrenceRow, isAllDay: boolean): stri
   return [`RRULE:${parts.join(';')}`]
 }
 
-function toEventBody(task: TaskRow) {
+function toEventBody(task: TaskRow, isCreate: boolean) {
   const isAllDay = !task.due_time
   const range = !isAllDay && task.due_date && task.due_time
     ? timedRange(task.due_date, task.due_time)
@@ -144,7 +144,13 @@ function toEventBody(task: TaskRow) {
     ? { date: addDays(task.due_date!, 1) }
     : { dateTime: range!.end, timeZone: CALENDAR_TIME_ZONE }
   const recurrence = task.recurrence?.enabled ? buildRecurrenceRule(task.recurrence, isAllDay) : []
-  return { summary: task.title, start, end, recurrence, colorId: task.calendar_color_id }
+  const body = { summary: task.title, start, end, recurrence }
+  // Tasks without a chosen color have calendar_color_id = null. Never send
+  // `colorId: null` when creating an event (it can be rejected, which silently
+  // dropped such tasks from Google Calendar); just omit it. On update, null is
+  // kept so removing a color in the app also clears it on the event.
+  if (task.calendar_color_id) return { ...body, colorId: task.calendar_color_id }
+  return isCreate ? body : { ...body, colorId: null }
 }
 
 async function deleteEvent(accessToken: string, calendarId: string, eventId: string): Promise<void> {
@@ -255,7 +261,7 @@ Deno.serve(async (req) => {
       })
     }
 
-    const eventBody = toEventBody(taskRow)
+    const eventBody = toEventBody(taskRow, !taskRow.google_event_id)
     if (taskRow.google_event_id) {
       const res = await fetch(
         `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(calendarId)}/events/${taskRow.google_event_id}`,
