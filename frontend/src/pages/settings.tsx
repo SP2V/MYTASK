@@ -106,11 +106,11 @@ export default function SettingsPage() {
   const handleSyncAllCalendar = async () => {
     setSyncingAll(true)
     try {
-      const { total, failed } = await syncAllTasksToGoogleCalendar()
+      const { total, failed, firstError } = await syncAllTasksToGoogleCalendar()
       await queryClient.invalidateQueries({ queryKey: tasksQueryKey })
       if (total === 0) toast.success('Everything is already synced to Google Calendar')
       else if (failed === 0) toast.success(`Synced ${total} task(s) to Google Calendar`)
-      else toast.error(`Synced ${total - failed} of ${total} task(s); ${failed} failed. Please try again.`)
+      else toast.error(`Synced ${total - failed} of ${total} task(s); ${failed} failed: ${(firstError ?? 'unknown error').slice(0, 200)}`)
     } catch {
       toast.error('Unable to sync tasks. Please try again.')
     } finally {

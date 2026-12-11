@@ -3,20 +3,34 @@ import { supabase } from '@/lib/supabase-client'
 
 const SYNC_FAILED_TOAST_ID = 'google-calendar-sync-failed'
 
+/** Returns null on success, otherwise the best available error message. */
 async function invokeSync(
   body: { operation: 'upsert'; taskId: string } | { operation: 'delete'; googleEventId: string },
-): Promise<boolean> {
+): Promise<string | null> {
   try {
     const { error } = await supabase.functions.invoke('sync-google-calendar', { body })
-    return !error
-  } catch {
-    return false
+    if (!error) return null
+    // FunctionsHttpError carries the Response; the function puts the real
+    // reason (e.g. Google's API error) in its JSON body.
+    const response = (error as { context?: unknown }).context
+    if (response instanceof Response) {
+      try {
+        const payload = (await response.clone().json()) as { error?: string }
+        if (payload.error) return payload.error
+      } catch {
+        // fall through to the generic message
+      }
+      return `HTTP ${response.status}`
+    }
+    return error.message
+  } catch (err) {
+    return err instanceof Error ? err.message : String(err)
   }
 }
 
-function notifySyncFailed(): void {
+function notifySyncFailed(reason: string): void {
   // Same id so a burst of failures shows a single toast instead of a stack.
-  toast.error('Could not sync with Google Calendar. Use "Sync all tasks" in Settings to retry.', {
+  toast.error(`Could not sync with Google Calendar: ${reason.slice(0, 200)}`, {
     id: SYNC_FAILED_TOAST_ID,
   })
 }
@@ -28,20 +42,21 @@ function notifySyncFailed(): void {
  * Failures are surfaced as a toast rather than swallowed silently.
  */
 export function syncTaskToGoogleCalendar(taskId: string): void {
-  void invokeSync({ operation: 'upsert', taskId }).then((ok) => {
-    if (!ok) notifySyncFailed()
+  void invokeSync({ operation: 'upsert', taskId }).then((reason) => {
+    if (reason) notifySyncFailed(reason)
   })
 }
 
 export function deleteGoogleCalendarEvent(googleEventId: string): void {
-  void invokeSync({ operation: 'delete', googleEventId }).then((ok) => {
-    if (!ok) notifySyncFailed()
+  void invokeSync({ operation: 'delete', googleEventId }).then((reason) => {
+    if (reason) notifySyncFailed(reason)
   })
 }
 
 export interface SyncAllResult {
   total: number
   failed: number
+  firstError: string | null
 }
 
 /**
@@ -60,8 +75,13 @@ export async function syncAllTasksToGoogleCalendar(): Promise<SyncAllResult> {
 
   const ids = (data ?? []).map((row) => (row as { id: string }).id)
   let failed = 0
+  let firstError: string | null = null
   for (const taskId of ids) {
-    if (!(await invokeSync({ operation: 'upsert', taskId }))) failed++
+    const reason = await invokeSync({ operation: 'upsert', taskId })
+    if (reason) {
+      failed++
+      firstError ??= reason
+    }
   }
-  return { total: ids.length, failed }
+  return { total: ids.length, failed, firstError }
 }
